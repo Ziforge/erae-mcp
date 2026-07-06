@@ -165,9 +165,16 @@ async def connect_erae(
     out = output_port or config.output_port
     inp = input_port or config.input_port
 
-    # Auto-detect if still empty
-    if not out:
+    # Auto-detect out and inp INDEPENDENTLY.  The old code only ran the
+    # input auto-detect block if out was empty — when the user passed
+    # `output_port` explicitly, `inp` was left empty and later fell back
+    # to the OUTPUT port (Lab), missing the fingerstream that only
+    # arrives on Main.
+    erae = None
+    if not out or not inp:
         erae = await loop.run_in_executor(None, EraeEngine.find_erae_ports)
+
+    if not out and erae is not None:
         if erae["output"]["lab"]:
             out = erae["output"]["lab"][0]["index"]
         elif erae["output"]["main"]:
@@ -175,11 +182,11 @@ async def connect_erae(
         else:
             return "No ERAE output ports found. Is the device connected?"
 
-        if not inp:
-            if erae["input"]["main"]:
-                inp = erae["input"]["main"][0]["index"]
-            elif erae["input"]["lab"]:
-                inp = erae["input"]["lab"][0]["index"]
+    if not inp and erae is not None:
+        if erae["input"]["main"]:
+            inp = erae["input"]["main"][0]["index"]
+        elif erae["input"]["lab"]:
+            inp = erae["input"]["lab"][0]["index"]
 
     # Try to parse as int
     try:
@@ -191,7 +198,12 @@ async def connect_erae(
     except (ValueError, TypeError):
         pass
 
-    result = await loop.run_in_executor(None, engine.connect, out, inp or out)
+    # Do NOT use `inp or out` here — when the Main input port lives at
+    # integer index 0 (common on macOS CoreMIDI enumeration), `0 or out`
+    # collapses to `out` (the Lab output port), silently routing
+    # fingerstream capture to the wrong port.  Pass inp as-is; the
+    # engine handles empty-string with its own substring fallback.
+    result = await loop.run_in_executor(None, engine.connect, out, inp)
     return result
 
 
